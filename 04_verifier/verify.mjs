@@ -191,13 +191,15 @@ try {
   } catch {}
   record("V-04", v04, "valid bulk escalate & audit log");
 
-  // V-05: SIGTERM restart persistence
+  // V-05: SIGTERM restart persistence (verify exact new transition audit event persisted)
   let v05 = false;
   try {
+    const preAud = await fetch(`${apiBase}/api/v1/incidents/INC-1001/audit`).then((r) => r.json());
+    const preCnt = (preAud.events || []).length;
     await fetch(`${apiBase}/api/v1/incidents/INC-1001/transition`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ target_status: "ACKNOWLEDGED" }),
+      body: JSON.stringify({ target_status: "ACKNOWLEDGED", actor: "persist.tester" }),
     });
     await stopProc(apiProc);
     apiProc = startBackend(apiPort, dbPath);
@@ -205,9 +207,18 @@ try {
     const list = await fetch(`${apiBase}/api/v1/incidents`).then((r) => r.json());
     const inc1 = list.incidents.find((x) => x.id === "INC-1001");
     const aud = await fetch(`${apiBase}/api/v1/incidents/INC-1001/audit`).then((r) => r.json());
-    v05 = inc1.status === "ACKNOWLEDGED" && (aud.events || []).length >= 1;
+    const events = aud.events || [];
+    const latest = events[events.length - 1];
+    v05 =
+      inc1.status === "ACKNOWLEDGED" &&
+      events.length === preCnt + 1 &&
+      Boolean(latest) &&
+      latest.incident_id === "INC-1001" &&
+      latest.action === "TRANSITION" &&
+      latest.detail.includes("OPEN -> ACKNOWLEDGED") &&
+      latest.detail.includes("persist.tester");
   } catch {}
-  record("V-05", v05, "state & audit persistence across restart");
+  record("V-05", v05, "state & exact audit event persistence across restart");
 
   // V-06: API tier/severity filter & create input validation
   let v06 = false;
