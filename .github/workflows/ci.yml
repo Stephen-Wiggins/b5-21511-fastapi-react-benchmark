@@ -1,0 +1,46 @@
+name: CI Verify B5-21511
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: |
+            03_reference_solution/frontend/package-lock.json
+            04_verifier/package-lock.json
+      - name: Install Python dependencies
+        run: |
+          python -m venv .venv
+          .venv/bin/pip install --upgrade pip
+          .venv/bin/pip install -r 03_reference_solution/backend/requirements.txt
+      - name: Install frontend & verifier Node dependencies
+        run: |
+          (cd 02_initial_workspace/frontend && npm ci)
+          (cd 03_reference_solution/frontend && npm ci && npx tsc --noEmit && npm run build)
+          (cd 04_verifier && npm ci && npx playwright install chromium)
+      - name: Verify starter workspace fails
+        run: |
+          set +e
+          PYTHON_BIN="${{ github.workspace }}/.venv/bin/python" node 04_verifier/verify.mjs ./02_initial_workspace
+          rc=$?
+          set -e
+          if [ "$rc" -eq 0 ]; then
+            echo "ERROR: 02_initial_workspace unexpectedly passed"
+            exit 1
+          fi
+      - name: Verify reference solution passes 8/8
+        run: PYTHON_BIN="${{ github.workspace }}/.venv/bin/python" node 04_verifier/verify.mjs ./03_reference_solution
+      - name: Run self-test (mutant isolation + alt_valid)
+        run: PYTHON_BIN="${{ github.workspace }}/.venv/bin/python" ./04_verifier/self_test.sh
